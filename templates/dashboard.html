@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AWS Resource Dashboard</title>
+  <style>
+    :root {
+      --bg: #111827; --panel: #1f2937; --panel-2: #374151;
+      --text: #f9fafb; --muted: #9ca3af; --green: #34d399;
+      --amber: #fbbf24; --blue: #60a5fa; --red: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Inter, Segoe UI, sans-serif; background: var(--bg); color: var(--text); }
+    header { display: flex; align-items: center; justify-content: space-between; padding: 20px 28px; border-bottom: 1px solid #374151; }
+    h1 { margin: 0; font-size: 20px; }
+    button { border: 0; border-radius: 8px; padding: 10px 14px; background: var(--blue); color: #082f49; font-weight: 700; cursor: pointer; }
+    button:disabled { opacity: .65; cursor: wait; }
+    main { max-width: 1400px; margin: auto; padding: 24px 28px 40px; }
+    .meta { color: var(--muted); margin-bottom: 18px; }
+    .cards { display: grid; grid-template-columns: repeat(4, minmax(180px, 1fr)); gap: 14px; margin-bottom: 18px; }
+    .card { background: var(--panel); border: 1px solid #374151; border-radius: 12px; padding: 18px; }
+    .card-label { color: var(--muted); font-size: 13px; }
+    .card-value { font-size: 34px; font-weight: 800; margin-top: 6px; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(300px, 1fr)); gap: 14px; }
+    .panel { background: var(--panel); border: 1px solid #374151; border-radius: 12px; overflow: hidden; }
+    .panel-header { display: flex; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid #374151; }
+    .panel-header strong { font-size: 15px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 10px 16px; border-bottom: 1px solid #303a49; font-size: 13px; }
+    th { color: var(--muted); font-weight: 600; }
+    tr:last-child td { border-bottom: 0; }
+    .empty { color: var(--muted); padding: 18px 16px; }
+    .status { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+    .running { background: rgba(52,211,153,.15); color: var(--green); }
+    .stopped { background: rgba(251,191,36,.15); color: var(--amber); }
+    .error { background: rgba(248,113,113,.12); border: 1px solid rgba(248,113,113,.35); color: #fecaca; padding: 12px 14px; border-radius: 8px; margin-bottom: 14px; display: none; }
+    @media (max-width: 900px) { .cards { grid-template-columns: repeat(2, 1fr); } .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>AWS Resource Dashboard</h1>
+    <button id="refresh">Refresh now</button>
+  </header>
+  <main>
+    <div id="error" class="error"></div>
+    <div class="meta" id="meta">Loading AWS resources...</div>
+    <section class="cards">
+      <div class="card"><div class="card-label">Running EC2</div><div class="card-value" id="running">-</div></div>
+      <div class="card"><div class="card-label">Stopped EC2</div><div class="card-value" id="stopped">-</div></div>
+      <div class="card"><div class="card-label">S3 Buckets</div><div class="card-value" id="buckets">-</div></div>
+      <div class="card"><div class="card-label">IAM Users</div><div class="card-value" id="users">-</div></div>
+    </section>
+    <section class="grid">
+      <div class="panel">
+        <div class="panel-header"><strong>EC2 Instances</strong><span class="card-label" id="ec2-total"></span></div>
+        <table><thead><tr><th>Name</th><th>Instance ID</th><th>Type</th><th>State</th></tr></thead><tbody id="ec2-body"></tbody></table>
+      </div>
+      <div class="panel">
+        <div class="panel-header"><strong>VPCs</strong><span class="card-label" id="vpc-total"></span></div>
+        <table><thead><tr><th>Name</th><th>VPC ID</th><th>CIDR</th><th>State</th></tr></thead><tbody id="vpc-body"></tbody></table>
+      </div>
+      <div class="panel">
+        <div class="panel-header"><strong>S3 Buckets</strong><span class="card-label">Global</span></div>
+        <table><thead><tr><th>Bucket name</th><th>Created</th></tr></thead><tbody id="s3-body"></tbody></table>
+      </div>
+      <div class="panel">
+        <div class="panel-header"><strong>IAM Users</strong><span class="card-label" id="iam-total"></span></div>
+        <table><thead><tr><th>Username</th><th>Created</th></tr></thead><tbody id="iam-body"></tbody></table>
+      </div>
+    </section>
+  </main>
+  <script>
+    const rows = (items, html) => items.length ? items.map(html).join("") : '<tr><td class="empty" colspan="4">No resources found</td></tr>';
+
+    function render(data) {
+      if (!data) return;
+      const ec2 = data.ec2, s3 = data.s3, iam = data.iam, vpc = data.vpc;
+      document.getElementById("running").textContent = ec2.running.length;
+      document.getElementById("stopped").textContent = ec2.stopped.length;
+      document.getElementById("buckets").textContent = s3.total;
+      document.getElementById("users").textContent = iam.total;
+      document.getElementById("meta").textContent = `Account ${data.account}  •  Region ${data.region}  •  Last checked ${new Date(data.checked_at).toLocaleString()}`;
+      document.getElementById("ec2-total").textContent = `${ec2.total} total`;
+      document.getElementById("vpc-total").textContent = `${vpc.total} total`;
+      document.getElementById("iam-total").textContent = `${iam.total} total`;
+
+      const instances = [
+        ...ec2.running.map(x => ({...x, state: "running"})),
+        ...ec2.stopped.map(x => ({...x, state: "stopped"})),
+        ...ec2.other
+      ];
+      document.getElementById("ec2-body").innerHTML = rows(instances, x =>
+        `<tr><td>${escapeHtml(x.name)}</td><td>${escapeHtml(x.id)}</td><td>${escapeHtml(x.type)}</td><td><span class="status ${x.state}">${escapeHtml(x.state)}</span></td></tr>`
+      );
+      document.getElementById("vpc-body").innerHTML = rows(vpc.vpcs, x =>
+        `<tr><td>${escapeHtml(x.name)}</td><td>${escapeHtml(x.id)}</td><td>${escapeHtml(x.cidr)}</td><td>${escapeHtml(x.state)}</td></tr>`
+      );
+      document.getElementById("s3-body").innerHTML = rows(s3.buckets, x =>
+        `<tr><td>${escapeHtml(x.name)}</td><td>${formatDate(x.created)}</td></tr>`, 2
+      );
+      document.getElementById("iam-body").innerHTML = rows(iam.users, x =>
+        `<tr><td>${escapeHtml(x.username)}</td><td>${formatDate(x.created)}</td></tr>`, 2
+      );
+    }
+
+    function escapeHtml(value) {
+      const span = document.createElement("span");
+      span.textContent = value ?? "";
+      return span.innerHTML;
+    }
+    function formatDate(value) { return value ? new Date(value).toLocaleString() : "-"; }
+
+    async function loadLatest() {
+      try {
+        const response = await fetch("/api/resources");
+        const snapshot = await response.json();
+        if (snapshot) render(snapshot);
+        else refresh();
+      } catch (error) { showError("Could not load the saved snapshot."); }
+    }
+
+    async function refresh() {
+      const button = document.getElementById("refresh");
+      button.disabled = true;
+      button.textContent = "Checking...";
+      document.getElementById("error").style.display = "none";
+      try {
+        const response = await fetch("/api/refresh");
+        const result = await response.json();
+        if (result.ok) render(result.snapshot);
+        else {
+          showError(result.error);
+          if (result.snapshot) render(result.snapshot);
+        }
+      } catch (error) {
+        showError("Could not contact the dashboard server.");
+      } finally {
+        button.disabled = false;
+        button.textContent = "Refresh now";
+      }
+    }
+    function showError(message) {
+      const element = document.getElementById("error");
+      element.textContent = message;
+      element.style.display = "block";
+    }
+
+    document.getElementById("refresh").addEventListener("click", refresh);
+    loadLatest();
+    setInterval(refresh, 5 * 60 * 1000);
+  </script>
+</body>
+</html>
